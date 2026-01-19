@@ -1,10 +1,20 @@
 import time
 import os
 import uuid
+from typing import Any
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from sql import SQLEngine
+
 app = FastAPI()
+
+# ---------------------------------------------------------------------------
+# SQL Engine instance (shared across requests)
+# ---------------------------------------------------------------------------
+
+sql_engine = SQLEngine()
 
 # ---------------------------------------------------------------------------
 # Pydantic Models for request/response validation
@@ -25,6 +35,19 @@ class Item(BaseModel):
     id: str
     name: str
     description: str | None = None
+
+
+class SQLRequest(BaseModel):
+    """Schema for SQL execution request."""
+    sql: str
+
+
+class SQLResponse(BaseModel):
+    """Schema for SQL execution response."""
+    success: bool
+    message: str
+    rows: list[dict[str, Any]] | None = None
+    affected_count: int = 0
 
 # ---------------------------------------------------------------------------
 # In-memory storage (demo only - data lost on container restart)
@@ -80,6 +103,34 @@ def delete_item(item_id: str):
         raise HTTPException(status_code=404, detail="Item not found")
     del items_db[item_id]
     return None
+
+# ---------------------------------------------------------------------------
+# SQL Engine Endpoint
+# ---------------------------------------------------------------------------
+
+@app.post("/sql/execute", response_model=SQLResponse)
+def execute_sql(request: SQLRequest):
+    """
+    Execute a SQL statement against the in-memory database.
+
+    Supported operations:
+    - CREATE TABLE: CREATE TABLE name (col1 TYPE, col2 TYPE, ...)
+    - INSERT: INSERT INTO table VALUES (val1, val2, ...)
+    - SELECT: SELECT col1, col2 FROM table WHERE condition
+    - UPDATE: UPDATE table SET col1 = val1 WHERE condition
+    - DELETE: DELETE FROM table WHERE condition
+
+    Data types: INTEGER, TEXT, FLOAT, BOOLEAN
+
+    WHERE clause operators: =, !=, <, >, <=, >= with AND/OR support
+    """
+    result = sql_engine.execute_safe(request.sql)
+    return SQLResponse(
+        success=result.success,
+        message=result.message,
+        rows=result.rows,
+        affected_count=result.affected_count
+    )
 
 # ---------------------------------------------------------------------------
 # Original endpoints
