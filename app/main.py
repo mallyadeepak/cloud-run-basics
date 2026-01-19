@@ -1,8 +1,89 @@
 import time
 import os
-from fastapi import FastAPI
+import uuid
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 
 app = FastAPI()
+
+# ---------------------------------------------------------------------------
+# Pydantic Models for request/response validation
+# ---------------------------------------------------------------------------
+
+class ItemCreate(BaseModel):
+    """Schema for creating a new item."""
+    name: str
+    description: str | None = None
+
+class ItemUpdate(BaseModel):
+    """Schema for updating an item (all fields optional)."""
+    name: str | None = None
+    description: str | None = None
+
+class Item(BaseModel):
+    """Schema for item responses."""
+    id: str
+    name: str
+    description: str | None = None
+
+# ---------------------------------------------------------------------------
+# In-memory storage (demo only - data lost on container restart)
+# ---------------------------------------------------------------------------
+
+items_db: dict[str, Item] = {}
+
+# ---------------------------------------------------------------------------
+# CRUD Endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/items", response_model=Item, status_code=201)
+def create_item(item: ItemCreate):
+    """Create a new item."""
+    item_id = str(uuid.uuid4())
+    new_item = Item(id=item_id, name=item.name, description=item.description)
+    items_db[item_id] = new_item
+    return new_item
+
+@app.get("/items", response_model=list[Item])
+def read_items():
+    """Get all items."""
+    return list(items_db.values())
+
+@app.get("/items/{item_id}", response_model=Item)
+def read_item(item_id: str):
+    """Get a single item by ID."""
+    if item_id not in items_db:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return items_db[item_id]
+
+@app.put("/items/{item_id}", response_model=Item)
+def update_item(item_id: str, item: ItemUpdate):
+    """Update an existing item."""
+    if item_id not in items_db:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    existing = items_db[item_id]
+    updated_data = existing.model_dump()
+
+    if item.name is not None:
+        updated_data["name"] = item.name
+    if item.description is not None:
+        updated_data["description"] = item.description
+
+    items_db[item_id] = Item(**updated_data)
+    return items_db[item_id]
+
+@app.delete("/items/{item_id}", status_code=204)
+def delete_item(item_id: str):
+    """Delete an item."""
+    if item_id not in items_db:
+        raise HTTPException(status_code=404, detail="Item not found")
+    del items_db[item_id]
+    return None
+
+# ---------------------------------------------------------------------------
+# Original endpoints
+# ---------------------------------------------------------------------------
 
 @app.get("/")
 def root():
@@ -11,7 +92,7 @@ def root():
     Shows Cloud Run injected metadata.
     """
     return {
-        "message": "Hello from Cloud Run 👋",
+        "message": "Hello from Cloud Run",
         "service": os.getenv("K_SERVICE"),
         "revision": os.getenv("K_REVISION"),
         "instance": os.getenv("HOSTNAME")
